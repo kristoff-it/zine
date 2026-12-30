@@ -332,9 +332,9 @@ fn analyzeContent(
     const errors = &page._analysis.page;
     const variant = &b.variants[variant_id];
     const autosize = b.cfg.getImageAutosize();
-    const index_smd: String = @enumFromInt(1);
+    const index_smd: String = @fromBackingInt(@intCast(1));
     assert(variant.string_table.get("index.smd") == index_smd);
-    const index_html: String = @enumFromInt(11);
+    const index_html: String = @fromBackingInt(@intCast(11));
     assert(variant.string_table.get("index.html") == index_html);
 
     var current: ?supermd.Node = ast.md.root.firstChild();
@@ -690,7 +690,7 @@ fn analyzeContent(
                         p.resolved = .{
                             .page_id = hint.id,
                             .variant_id = other_page._scan.variant_id,
-                            .path = @intFromEnum(path),
+                            .path = @backingInt(path),
                         };
 
                         if (val.alternative) |alt_name| {
@@ -770,8 +770,8 @@ fn analyzeContent(
                                         //       grab image size info if needed
                                         _ = rc.fetchAdd(1, .acq_rel);
                                         pa.resolved = .{
-                                            .path = @intFromEnum(path),
-                                            .name = @intFromEnum(name),
+                                            .path = @backingInt(path),
+                                            .name = @backingInt(name),
                                         };
 
                                         const bytes = try std.fmt.allocPrint(scratch, "{f}", .{
@@ -825,8 +825,8 @@ fn analyzeContent(
                                 if (b.site_assets.getPtr(pn)) |rc| {
                                     _ = rc.fetchAdd(1, .acq_rel);
                                     sa.resolved = .{
-                                        .path = @intFromEnum(path),
-                                        .name = @intFromEnum(name),
+                                        .path = @backingInt(path),
+                                        .name = @backingInt(name),
                                     };
 
                                     if (autosize and directive.kind == .image and directive.kind.image.size == null) {
@@ -971,6 +971,19 @@ fn renderPageInner(
 
     ctx.build.generated = .initNow(io);
     ctx.build.development = build.mode == .memory;
+    if (build.git) |g| {
+        ctx.build._git = .{
+            ._in_repo = true,
+
+            .commit_hash = g.commit_hash,
+            .commit_date = context.DateTime.init(.{ .unix = g.commit_date.unix }) catch .initNow(io),
+            .commit_message = g.commit_message,
+            .author_name = g.author_name,
+            .author_email = g.author_email,
+            ._tag = g._tag,
+            ._branch = g._branch,
+        };
+    }
 
     const layout_path = switch (kind) {
         .main => page.layout,

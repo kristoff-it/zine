@@ -1,6 +1,6 @@
 .{
     .name = .zine,
-    .version = "0.14.1",
+    .version = "0.14.2",
     .fingerprint = 0xa466bcb520a7eea2,
     .minimum_zig_version = "0.17.0-dev.2338+b46a7f3a2",
     .dependencies = .{

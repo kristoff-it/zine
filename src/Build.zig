@@ -53,6 +53,7 @@ i18n_dir: Io.Dir,
 // number of variants.
 tks: std.StringHashMapUnmanaged([]?*context.Page) = .empty,
 mode: Mode,
+git: ?Git,
 
 pub const Mode = union(enum) {
     memory: struct {
@@ -174,6 +175,11 @@ pub fn load(io: Io, gpa: Allocator, cfg: *const root.Config, opts: root.Options)
         ) catch |err| fatal.dir(ml.i18n_dir_path, err),
     };
 
+    const g: ?Git = Git.init(io, gpa, opts.base_dir_path) catch |err| b: {
+        log.warn("error loading git info: {}", .{err});
+        break :b null;
+    };
+
     return .{
         .cfg = cfg,
         .build_assets = opts.build_assets,
@@ -185,6 +191,7 @@ pub fn load(io: Io, gpa: Allocator, cfg: *const root.Config, opts: root.Options)
         .pt = path_table,
         .mode = mode,
         .i18n_dir = i18n_dir,
+        .git = g,
     };
 }
 
@@ -256,7 +263,7 @@ pub fn scanSiteAssets(
     try dir_stack.append(arena, .{ .name = "", .map_idx = 0 });
     defer dir_map.values()[0].end = b.site_assets.entries.len;
 
-    const empty_path: Path = @enumFromInt(0);
+    const empty_path: Path = @fromBackingInt(@intCast(0));
     assert(b.pt.get(&.{}) == empty_path);
 
     var progress = root.progress.start("Scan templates", 0);
@@ -371,7 +378,7 @@ pub fn scanTemplates(b: *Build, io: Io, gpa: Allocator, arena: Allocator) !void 
         templates: bool,
     }) = .empty;
     try dir_stack.append(arena, .{
-        .p = @enumFromInt(0),
+        .p = @fromBackingInt(@intCast(0)),
         .path = "",
         .templates = false,
     });

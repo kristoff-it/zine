@@ -8,6 +8,8 @@ const builtin = @import("builtin");
 const ziggy = @import("ziggy");
 const zeit = @import("zeit");
 
+const log = std.log.scoped(.git);
+
 pub const git_commit_hash_len = 40;
 
 _in_repo: bool = false,
@@ -61,7 +63,7 @@ pub fn init(io: Io, gpa: Allocator, path: []const u8) !Git {
     };
     defer git_dir.close(io);
 
-    const head = readHead(gpa, git_dir) catch return Git{};
+    const head = readHead(gpa, git_dir, io) catch return Git{};
 
     var commit_hash: [git_commit_hash_len]u8 = undefined;
     var branch: ?[]const u8 = null;
@@ -70,13 +72,13 @@ pub fn init(io: Io, gpa: Allocator, path: []const u8) !Git {
         .commit_hash => |hash| commit_hash = hash,
         .branch => |b| {
             branch = b;
-            commit_hash = readCommitOfBranch(gpa, git_dir, b) catch return Git{};
+            commit_hash = readCommitOfBranch(gpa, git_dir, b, io) catch return Git{};
         },
     }
 
-    const tag = getTagForCommitHash(gpa, git_dir, &commit_hash) catch return Git{};
+    const tag = getTagForCommitHash(gpa, git_dir, &commit_hash, io) catch return Git{};
 
-    const meta = setAdditionalMetadata(gpa, git_dir, commit_hash) catch return Git{};
+    const meta = setAdditionalMetadata(io, gpa, git_dir, commit_hash) catch return Git{};
 
     return .{
         ._in_repo = true,
@@ -94,10 +96,8 @@ const Head = union(enum) {
     commit_hash: [git_commit_hash_len]u8,
     branch: []const u8,
 };
-fn readHead(gpa: Allocator, git_dir: Io.Dir) !Head {
-    var head_file = try git_dir.openFile("HEAD", .{});
-    defer head_file.close();
-    const buf = try head_file.readToEndAlloc(gpa, 4096);
+fn readHead(gpa: Allocator, git_dir: Io.Dir, io: Io) !Head {
+    const buf = try git_dir.readFileAlloc(io, "HEAD", gpa, .limited(4096));
     const prefix = "ref: refs/heads/";
     if (std.mem.startsWith(u8, buf, prefix)) {
         return .{ .branch = buf[prefix.len .. buf.len - 1] };
@@ -107,7 +107,7 @@ fn readHead(gpa: Allocator, git_dir: Io.Dir) !Head {
     }
 }
 
-fn readCommitOfBranch(gpa: Allocator, git_dir: Io.Dir, branch: []const u8) ![git_commit_hash_len]u8 {
+fn readCommitOfBranch(gpa: Allocator, git_dir: Io.Dir, branch: []const u8, io: Io) ![git_commit_hash_len]u8 {
     const rel_path = switch (builtin.os.tag) {
         .windows => win: {
             const duped_branch = try gpa.dupe(u8, branch);
@@ -120,7 +120,7 @@ fn readCommitOfBranch(gpa: Allocator, git_dir: Io.Dir, branch: []const u8) ![git
     defer gpa.free(rel_path);
 
     var hash: [git_commit_hash_len]u8 = undefined;
-    const read = try git_dir.readFile(rel_path, &hash);
+    const read = try git_dir.readFile(io, rel_path, &hash);
     std.debug.assert(read.len == hash.len);
     return hash;
 }
@@ -129,16 +129,17 @@ fn getTagForCommitHash(
     arena: Allocator,
     git_dir: Io.Dir,
     commit_hash: []const u8,
+    io: Io,
 ) !?[]const u8 {
     const rel_path = "refs" ++ std.fs.path.sep_str ++ "tags";
 
-    var tags = try git_dir.openDir(rel_path, .{ .iterate = true });
-    defer tags.close();
+    var tags = try git_dir.openDir(io, rel_path, .{ .iterate = true });
+    defer tags.close(io);
 
     var iter = tags.iterate();
-    while (try iter.next()) |tag| {
+    while (try iter.next(io)) |tag| {
         var buf: [git_commit_hash_len]u8 = undefined;
-        const tag_hash = try tags.readFile(tag.name, &buf);
+        const tag_hash = try tags.readFile(io, tag.name, &buf);
 
         if (std.mem.eql(u8, tag_hash, commit_hash)) {
             return try arena.dupe(u8, tag.name);
@@ -164,11 +165,14 @@ fn setAdditionalMetadata(
     const commit_path = "objects" ++ std.fs.path.sep_str ++ commit_hash[0..2] ++ std.fs.path.sep_str ++ commit_hash[2..];
 
     const content = try git_dir.openFile(io, commit_path, .{});
-    var decompressed = std.compress.zlib.decompressor(content.reader());
-    const reader = decompressed.reader();
-    const data = try reader.readAllAlloc(arena, 100_000);
+    var b: [512]u8 = undefined;
+    var decompress_buffer: [std.compress.flate.max_window_len]u8 = undefined;
+    var r = content.reader(io, &b);
+    var decompressed: std.compress.flate.Decompress = .init(&r.interface, .zlib, &decompress_buffer);
+    const reader = &decompressed.reader;
+    const data = try reader.allocRemaining(arena, .limited(100_000));
 
-    // std.debug.print("git data: \n\n{s}\n\n", .{data});
+    // log.debug("git data: \n\n{s}\n\n", .{data});
 
     var meta: Meta = .{};
     var attributes = std.mem.splitScalar(u8, data, '\n');
